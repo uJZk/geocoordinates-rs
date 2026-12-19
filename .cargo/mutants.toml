@@ -6,7 +6,18 @@
 # Each one carries its written argument. A mutant that merely lacks a test does
 # not belong here: kill it with a behaviour-named test instead, and never
 # exclude a whole file or function to make a run pass.
+#
+# The one whole-tree exclusion is third-party code: the vendored Karney geodesic
+# (`vendor/geographiclib-rs`, mounted by `src/geodesy/karney.rs`) is upstream's,
+# tested by upstream's own suite, and not this crate's to mutate.
+exclude_globs = ["vendor/**"]
 exclude_re = [
+    # The FFI mirror of `ParseErrorKind` maps each core kind to its namesake and
+    # sends any kind added later through a wildcard arm to `Syntax`, which
+    # AGENTS.md mandates (the core enum is `#[non_exhaustive]`). Deleting the
+    # explicit `Syntax => Syntax` arm sends `Syntax` through that wildcard to the
+    # same `Syntax`, so no input tells the two apart.
+    'crates/geocoordinates-ffi/src/error\.rs:.*: delete match arm gc::ParseErrorKind::Syntax in <impl From<gc::ParseErrorKind> for ParseErrorKind>::from',
     # index::kdtree::build_node chooses where to split, not what is stored: every
     # point lands in exactly one leaf whatever the leaf size or split axis, and
     # the box around each node is computed from its points. So these change the
@@ -111,11 +122,4 @@ exclude_re = [
     # ClusterIndex::insert's id counter is only read against the 2^32 - 1 id limit,
     # so it differs only after four billion inserts, which no test can make.
     'src/cluster/hierarchy\.rs:.*: replace \+ with \* in ClusterIndex::insert',
-    # reverse::Gazetteer's lookup stops widening once a search returns fewer places
-    # than it asked for, which means it returned them all. Not stopping (`==` or
-    # `>`) repeats the search with a larger k: each repeat returns the same places,
-    # the round checks none of them again, and the bounded rounds run out to the
-    # same `None`. Only the time differs. (`<=` stops one round early and is
-    # killed.)
-    'src/reverse/gazetteer\.rs:.*: replace < with (==|>) in <impl ReverseGeocoder for Gazetteer>::reverse',
 ]

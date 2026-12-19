@@ -17,6 +17,32 @@
 # from the Conventional Commit `!` markers.
 semver_check = false
 
+[changelog]
+# release-plz's default parsers, preceded by skips for the offline reverse
+# geocoding work (the `reverse` scope, and the FFI export of a `Place` name):
+# it landed after 0.14.2 and was removed before any release carried it (#385), so
+# the notes must not list it as Added, nor its data-crate split or its removal as
+# breaking. Setting `commit_parsers` replaces the default list, so the default
+# groups are restated in their order below the skips.
+commit_parsers = [
+  { message = "^[a-z]+\\(reverse\\)!?:", skip = true },
+  { message = "^feat\\(ffi\\): export place_localized_name", skip = true },
+  { message = "^feat", group = "added" },
+  { message = "^changed", group = "changed" },
+  { message = "^deprecated", group = "deprecated" },
+  { message = "^removed", group = "removed" },
+  { message = "^fix", group = "fixed" },
+  { message = "^security", group = "security" },
+  { message = ".*", group = "other" },
+]
+
+[[package]]
+name = "geocoordinates"
+# The tag every binding workflow, SwiftPM, and the release plan read. release-plz
+# defaults to `{{ package }}-v{{ version }}` once a workspace has two published
+# packages, so the form is pinned against a second one ever joining.
+git_tag_name = "v{{ version }}"
+
 [[package]]
 name = "geocoordinates-ffi"
 # Not a crates.io artifact: its value ships as the Python/Kotlin/Swift/TypeScript
@@ -25,11 +51,4 @@ name = "geocoordinates-ffi"
 release = false
 # Match the crate's `publish = false`; release-plz errors on a mismatch between
 # Cargo.toml and its own config.
-publish = false
-
-[[package]]
-name = "geocoordinates-gazetteer"
-# The build tool behind the `reverse` feature's data files: run from the
-# repository, never released. Its version still moves with the workspace version.
-release = false
 publish = false

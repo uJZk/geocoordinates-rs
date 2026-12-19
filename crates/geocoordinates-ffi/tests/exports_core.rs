@@ -7,6 +7,9 @@
 //! the core crate produces today, so a behaviour change in the mirror or the
 //! core shows up here as a failing assertion.
 
+// Test references may use `std`'s platform maths (see `clippy.toml`).
+#![allow(clippy::disallowed_methods)]
+
 use geocoordinates_ffi::*;
 
 /// Reference triple from `src/test_support.rs`, `(lat, lon)`.
@@ -101,6 +104,23 @@ fn coordinate_from_lon_lat_takes_longitude_first() {
         Err(GeoError::OutOfRange { lat, lon }) => assert_eq!((lat, lon), (120.0, 30.0)),
         other => panic!("expected OutOfRange, got {other:?}"),
     }
+}
+
+#[test]
+fn convert_carries_an_orthometric_height_across_a_helmert_leg() {
+    let flat = coordinate_new(35.65, 139.73, Crs::Tokyo).unwrap();
+    let high = Coordinate {
+        height: Some(Height::Orthometric { meters: 40.0 }),
+        ..flat
+    };
+    let (f, h) = (
+        convert(flat, Crs::Wgs84).unwrap(),
+        convert(high, Crs::Wgs84).unwrap(),
+    );
+    assert_eq!(h.coord.height, Some(Height::Orthometric { meters: 40.0 }));
+    assert_eq!((h.coord.lat, h.coord.lon), (f.coord.lat, f.coord.lon));
+    let widening = h.max_error_m - f.max_error_m;
+    assert!(widening > 0.0 && widening < 0.03, "{widening} m");
 }
 
 #[test]
@@ -384,6 +404,7 @@ fn length_unit_conversions_are_exact() {
     );
     assert_eq!(length_from_unit(2.0, LengthUnit::Meter), 2.0);
     close(length_to_unit(1852.0, LengthUnit::NauticalMile), 1.0, 1e-12);
+    assert_eq!(length_to_unit(2500.0, LengthUnit::Kilometer), 2.5);
     assert_eq!(length_from_unit(1.0, LengthUnit::Mile), 1609.344);
     assert_eq!(length_from_unit(1.0, LengthUnit::Yard), 0.9144);
     let survey_foot = length_unit_meters_per_unit(LengthUnit::UsSurveyFoot);
