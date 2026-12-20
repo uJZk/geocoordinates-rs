@@ -1,6 +1,6 @@
 //! UPS (Universal Polar Stereographic): the polar caps where UTM is undefined.
 
-use super::{A_AXIS, F, UtmHemisphere, check_range, snap};
+use super::{A_AXIS, F, SERIES, UtmHemisphere, check_range, snap};
 use crate::angle::{clamp_latitude, wrap_longitude};
 use crate::coord::{Coordinate, Crs};
 use crate::error::{Error, Result};
@@ -198,7 +198,7 @@ impl Ups {
         }
         let (easting, northing) = ups_forward(lat, lon, north);
         // The forward image is, by definition, what this produces; `Ups::new`
-        // accepts it (its slack absorbs the inverse series' error).
+        // accepts it (its slack absorbs the inverse's round-off).
         Ok(Ups {
             hemisphere: if north {
                 UtmHemisphere::North
@@ -211,8 +211,8 @@ impl Ups {
     }
 
     /// UPS → geodetic WGS-84 coordinate, by the inverse polar stereographic
-    /// projection. Latitude comes from a conformal-latitude series truncated at
-    /// `e⁶`, accurate to about 0.05 mm; not exact.
+    /// projection. Latitude comes from the conformal latitude by the 6th-order
+    /// series UTM uses, within about 10 nm, which is `f64` round-off.
     ///
     /// Infallible: the domain was validated at construction. The longitude is
     /// wrapped into `[-180, 180)`, and the latitude is in the cap, so
@@ -278,7 +278,8 @@ struct PolarConstants {
 
 static POLAR: std::sync::LazyLock<PolarConstants> = std::sync::LazyLock::new(|| {
     let e = (F * (2.0 - F)).sqrt();
-    let big_a = 2.0 * A_AXIS * UPS_K0 / ((1.0 + e).powf(1.0 + e) * (1.0 - e).powf(1.0 - e)).sqrt();
+    let big_a =
+        2.0 * A_AXIS * UPS_K0 / (libm::pow(1.0 + e, 1.0 + e) * libm::pow(1.0 - e, 1.0 - e)).sqrt();
     PolarConstants { e, big_a }
 });
 
@@ -288,35 +289,33 @@ fn ups_forward(lat: f64, lon: f64, north: bool) -> (f64, f64) {
     let phi = lat.abs().to_radians();
     let lam = lon.to_radians();
     // Conformal radius from the pole (Snyder 21-33 / 21-34).
-    let t = ((core::f64::consts::FRAC_PI_4 - phi / 2.0).tan())
-        / ((1.0 - e * phi.sin()) / (1.0 + e * phi.sin())).powf(e / 2.0);
+    let t = (libm::tan(core::f64::consts::FRAC_PI_4 - phi / 2.0))
+        / libm::pow(
+            (1.0 - e * libm::sin(phi)) / (1.0 + e * libm::sin(phi)),
+            e / 2.0,
+        );
     let r = big_a * t;
     let (e_off, n_off) = if north {
-        (r * lam.sin(), -r * lam.cos())
+        (r * libm::sin(lam), -r * libm::cos(lam))
     } else {
-        (r * lam.sin(), r * lam.cos())
+        (r * libm::sin(lam), r * libm::cos(lam))
     };
     (UPS_FALSE + e_off, UPS_FALSE + n_off)
 }
 
 /// Polar stereographic inverse (UPS easting/northing → geodetic lat/lon).
 fn ups_inverse(easting: f64, northing: f64, north: bool) -> (f64, f64) {
-    let PolarConstants { e, big_a } = *POLAR;
     let x = easting - UPS_FALSE;
     let y = northing - UPS_FALSE;
-    let r = (x * x + y * y).sqrt();
-    let t = r / big_a;
-    // Conformal latitude, then series back to geodetic (Snyder 3-5).
-    let chi = core::f64::consts::FRAC_PI_2 - 2.0 * t.atan();
-    let e2 = e * e;
-    let e4 = e2 * e2;
-    let e6 = e4 * e2;
-    let lat_n = chi
-        + (e2 / 2.0 + 5.0 * e4 / 24.0 + e6 / 12.0) * (2.0 * chi).sin()
-        + (7.0 * e4 / 48.0 + 29.0 * e6 / 240.0) * (4.0 * chi).sin()
-        + (7.0 * e6 / 120.0) * (6.0 * chi).sin();
+    let t = libm::hypot(x, y) / POLAR.big_a;
+    let chi = core::f64::consts::FRAC_PI_2 - 2.0 * libm::atan(t);
+    let lat_n = SERIES.geodetic_from_conformal(chi);
     // North forward sets y = −r·cosλ, south sets y = +r·cosλ; invert each.
-    let lon = if north { x.atan2(-y) } else { x.atan2(y) };
+    let lon = if north {
+        libm::atan2(x, -y)
+    } else {
+        libm::atan2(x, y)
+    };
     let lat = if north { lat_n } else { -lat_n };
     (lat.to_degrees(), lon.to_degrees())
 }

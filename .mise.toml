@@ -29,8 +29,9 @@ RUSTFLAGS = "-D warnings"
 postinstall = "hk install --mise"
 
 [vars]
-# Central flags shared by both mutation tasks: published crate only, all features.
-mutants_flags = "--package geocoordinates --all-features"
+# Flags shared by the mutation tasks: every workspace crate (the FFI mirror gates
+# each release), all features.
+mutants_flags = "--workspace --all-features"
 # Nightly whose rustdoc JSON the public API tasks read.
 public_api_toolchain = "nightly-2026-09-25"
 # Line limit for every tracked file not listed in `.file-length-baseline`.
@@ -96,7 +97,7 @@ if [ -z "$msrv" ]; then
     exit 1
 fi
 rustup toolchain install "$msrv" --profile minimal --no-self-update
-cargo "+$msrv" test --locked --features serde,wkt,gpx,kml,nmea,s2,index,exif,cluster,reverse-bundled,map,geotag,privacy
+cargo "+$msrv" test --locked --features serde,wkt,gpx,kml,nmea,s2,index,exif,cluster,map,geotag,privacy
 
 exceptions="$(sed -n '/^\[package\.metadata\.feature-rust-version\]$/,/^\[/ s/^\([a-z0-9_-]*\) = "\(.*\)"$/\1 \2/p' Cargo.toml)"
 if [ -z "$exceptions" ]; then
@@ -147,19 +148,6 @@ run = [
     "cargo bench --no-run --no-default-features --features cluster --bench cluster",
 ]
 
-# The per-feature jobs for `reverse` and `reverse-bundled`: each one's tests and
-# doctests with no sibling feature beyond the `index` it builds on, the build
-# tool's own tests (its writer is the format the loader reads), and the benchmark
-# target compiled.
-[tasks.reverse-test]
-description = "Test the reverse and reverse-bundled features alone and compile their benchmark"
-run = [
-    "cargo test --no-default-features --features reverse",
-    "cargo test --no-default-features --features reverse-bundled",
-    "cargo test -p geocoordinates-gazetteer",
-    "cargo bench --no-run --no-default-features --features reverse-bundled --bench reverse",
-]
-
 # The per-feature job for `map`: its tests and doctests with no sibling feature
 # beyond the `cluster` it builds on, then again with `geojson`, which its GeoJSON
 # layers need.
@@ -189,8 +177,28 @@ run = [
     "cargo test --no-default-features --features privacy,h3,s2,serde",
 ]
 
+# Cross-target determinism (STABILIZATION.md, G59): every
+# deterministic API family in `tests/golden` must hash to the pins in
+# `tests/golden/hashes.txt`. CI runs `golden` on x86_64 Linux and aarch64 macOS
+# and `golden-wasm` on wasm32, so all three targets agree bit for bit. The
+# features are every deterministic one (`s2` is not; see `tests/golden/main.rs`).
+[tasks.golden]
+description = "Golden determinism hashes on the host target"
+run = "cargo test --test golden --features index,cluster,map,geotag,privacy,h3"
+
+[tasks.golden-wasm]
+description = "Golden determinism hashes on wasm32-wasip1, run under wasmtime"
+tools = { "aqua:bytecodealliance/wasmtime" = "48.0.11" }
+env = { CARGO_TARGET_WASM32_WASIP1_RUNNER = "wasmtime run" }
+run = [
+    "rustup target add wasm32-wasip1",
+    "cargo test --target wasm32-wasip1 --test golden --features index,cluster,map,geotag,privacy,h3",
+]
+
 # Both coverage tasks fail when total line coverage falls under the floor in
-# `.coverage-baseline`; `coverage-ratchet` keeps that floor from falling.
+# `.coverage-baseline`; `coverage-ratchet` keeps that floor from falling. The
+# vendored geographiclib sources (`vendor/`, G59) are upstream code tested by
+# their own suite, so they are left out of the measure.
 [tasks.coverage]
 description = "Report code coverage; fail under the line floor in .coverage-baseline"
 run = '''
@@ -198,7 +206,7 @@ run = '''
 set -euo pipefail
 {{ vars.coverage_floor_fn }}
 floor="$(coverage_floor .coverage-baseline < .coverage-baseline)"
-cargo llvm-cov --all-features --fail-under-lines "$floor"
+cargo llvm-cov --all-features --ignore-filename-regex '/vendor/' --fail-under-lines "$floor"
 '''
 
 # CI's two-step form: an lcov artifact plus a human-readable summary. The lcov
@@ -210,8 +218,8 @@ run = '''
 set -euo pipefail
 {{ vars.coverage_floor_fn }}
 floor="$(coverage_floor .coverage-baseline < .coverage-baseline)"
-cargo llvm-cov --all-features --lcov --output-path lcov.info
-cargo llvm-cov report --summary-only --fail-under-lines "$floor"
+cargo llvm-cov --all-features --ignore-filename-regex '/vendor/' --lcov --output-path lcov.info
+cargo llvm-cov report --ignore-filename-regex '/vendor/' --summary-only --fail-under-lines "$floor"
 '''
 
 # The floor in `.coverage-baseline` may only rise: it fails below [base]'s, on a
@@ -283,60 +291,11 @@ python3 -I scripts/public_api_snapshot.py "$toolchain" --check
 # --- Release versions ---
 
 # Every artifact of a release ships the workspace version in Cargo.toml
-# (`[workspace.package] version`). Both crates inherit it, maturin reads it for
-# the Python wheel, and the JVM build reads it from Cargo.toml, so none may hold
-# a second copy; this fails if one does. The npm manifest must hold a literal
-# version, a copy `version-sync` writes and this holds to the workspace version.
+# (`[workspace.package] version`); scripts/version_check.py says what may not hold
+# a second copy, and that the npm manifest's literal must equal it.
 [tasks.version-check]
 description = "Fail when a crate or binding manifest's version is not the workspace version"
-run = '''
-#!/usr/bin/env bash
-set -euo pipefail
-python3 -I - <<'PY'
-import json
-import pathlib
-import re
-import sys
-import tomllib
-
-def read(path):
-    return pathlib.Path(path).read_text(encoding="utf-8")
-
-version = tomllib.loads(read("Cargo.toml")).get("workspace", {}).get("package", {}).get("version")
-if not isinstance(version, str):
-    sys.exit("version-check: Cargo.toml has no [workspace.package] version")
-
-errors = []
-for path in ("Cargo.toml", "crates/geocoordinates-ffi/Cargo.toml"):
-    if tomllib.loads(read(path))["package"].get("version") != {"workspace": True}:
-        errors.append(f"{path}: [package] must say `version.workspace = true`")
-
-web = "crates/geocoordinates-ffi/web"
-manifest = json.loads(read(f"{web}/package.json"))
-lock = json.loads(read(f"{web}/package-lock.json"))
-for where, found in (
-    (f"{web}/package.json", manifest.get("version")),
-    (f"{web}/package-lock.json", lock.get("version")),
-    (f'{web}/package-lock.json packages[""]', lock.get("packages", {}).get("", {}).get("version")),
-):
-    if found != version:
-        errors.append(f"{where}: version {found!r}, not the workspace version {version!r}")
-
-project = tomllib.loads(read("crates/geocoordinates-ffi/pyproject.toml"))["project"]
-if "version" in project or "version" not in project.get("dynamic", []):
-    errors.append("crates/geocoordinates-ffi/pyproject.toml: version must be dynamic (maturin reads the FFI crate's)")
-
-gradle = "crates/geocoordinates-ffi/jvm/build.gradle.kts"
-if re.search(r'^\s*(?:project\.)?version\s*=.*"[0-9]', read(gradle), re.MULTILINE):
-    errors.append(f"{gradle}: the project version holds a literal; read it from Cargo.toml")
-
-if errors:
-    print("\n".join(errors), file=sys.stderr)
-    print("version-check: run `mise run version-sync` for the npm manifest", file=sys.stderr)
-    sys.exit(1)
-print(f"version-check: every manifest ships {version}")
-PY
-'''
+run = 'python3 -I -B "{{ config_root }}/scripts/version_check.py"'
 
 # Writes the workspace version into the npm manifest and its lockfile. The
 # release PR workflow runs it after release-plz bumps Cargo.toml.
@@ -369,7 +328,7 @@ description = "core gates: fmt-check + lint + test"
 run = ["mise run fmt-check", "mise run lint", "mise run test"]
 
 [tasks.scripts-test]
-description = "Fixture tests for scripts/check_public_paths.py and the gate tasks here"
+description = "Fixture tests for the gate scripts under scripts/ and the gate tasks here"
 run = "python3 -I -B -m unittest discover -s scripts/tests"
 
 # --- File length ---
@@ -492,12 +451,43 @@ fi
 cargo mutants {{ vars.mutants_flags }} --in-diff "$diff"
 '''
 
+# The weekly workflow runs one round-robin shard per job (`mutants-all 3/16`),
+# which spreads each file's mutants evenly. No argument mutates the whole tree.
 [tasks.mutants-all]
-description = "Full-tree mutation test of the published crate (slow, may report gaps)"
+description = "Full-tree mutation test of the workspace, or one k/N shard of it (slow)"
 depends = ["mutants-anchor-check"]
 tools = { "cargo:cargo-mutants" = "27.1.0" }
 env = { RUSTFLAGS = "" } # as in `mutants`
-run = "cargo mutants {{ vars.mutants_flags }}"
+usage = 'arg "[shard]" help="Run only shard k of N, written k/N (0-based k)" default=""'
+run = 'cargo mutants {{ vars.mutants_flags }} ${usage_shard:+--shard "$usage_shard" --sharding round-robin}'
+
+# `mutants-baseline.txt` lists the full-tree run's survivors (format in the file).
+# The check fails the weekly run when the survivors differ from it; the ratchet
+# fails a change that adds an entry. Both run scripts/mutants_baseline.py.
+[tasks.mutants-baseline-check]
+description = "Fail when the full-tree run's survivors differ from mutants-baseline.txt"
+usage = '''
+flag "--summary <file>" help="Append a Markdown report to this file"
+arg "<shards>" help="How many shards the run had"
+arg "<root>" help="Directory holding one mutants.out directory per shard"
+'''
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+summary=()
+if [ -n "${usage_summary:-}" ]; then summary=(--summary "$usage_summary"); fi
+python3 -I -B "{{ config_root }}/scripts/mutants_baseline.py" compare "${summary[@]}" \
+    --shards "$usage_shards" mutants-baseline.txt "$usage_root"
+'''
+
+[tasks.mutants-baseline-ratchet]
+description = "Fail when mutants-baseline.txt gains an entry vs the base"
+usage = 'arg "[base]" help="Ref whose baseline this one may not exceed" default="origin/master"'
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+python3 -I -B "{{ config_root }}/scripts/mutants_baseline.py" ratchet mutants-baseline.txt "${usage_base:-origin/master}"
+'''
 
 # --- Commit message linting (Conventional Commits via convco) ---
 

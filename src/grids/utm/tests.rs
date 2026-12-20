@@ -138,7 +138,45 @@ fn utm_round_trips_sub_millimeter() {
 }
 
 #[test]
-fn utm_round_trip_drift_is_a_few_micrometers() {
+fn utm_matches_geographiclib_to_nanometers() {
+    // GeographicLib 2.5 `TransverseMercatorExact` in long double, on the exact
+    // values of these f64s: (lat, lon, easting, northing).
+    for &(lat, lon, easting, northing) in &[
+        (
+            40.7128,
+            -74.006,
+            583_959.372_324_084_6,
+            4_507_350.998_243_321,
+        ),
+        (
+            48.8584,
+            2.2945,
+            448_252.001_375_364_3,
+            5_411_954.909_947_274,
+        ),
+        (
+            -33.8568,
+            151.2153,
+            334_900.569_652_263_15,
+            6_252_288.752_888_292,
+        ),
+        (83.9, 178.5, 517_793.800_067_780_95, 9_317_161.769_084_868),
+        (-79.9, -62.9, 501_957.753_448_296_4, 1_129_573.995_890_532),
+        (0.5, 2.9999, 499_988.872_924_565, 55_265.037_142_733_84),
+    ] {
+        let u = Utm::try_from_coordinate(c(lat, lon)).unwrap();
+        assert_close(u.easting_m(), easting, 1e-8);
+        assert_close(u.northing_m(), northing, 1e-8);
+        // 1e-13° is about 11 nm of latitude.
+        let hemisphere = u.hemisphere();
+        let back = utm(u.zone(), hemisphere, easting, northing).to_coordinate();
+        assert_close(back.lat(), lat, 1e-13);
+        assert_close(back.lon(), lon, 1e-13 / lat.to_radians().cos());
+    }
+}
+
+#[test]
+fn utm_round_trip_drift_is_a_few_nanometers() {
     // Sweep zone 18 (78°W–72°W, no Norway/Svalbard exceptions) from 80°S
     // to 84°N and measure the round-trip drift as a ground distance.
     const WGS84_A: f64 = 6_378_137.0;
@@ -155,7 +193,7 @@ fn utm_round_trip_drift_is_a_few_micrometers() {
             worst_m = worst_m.max(dn.hypot(de));
         }
     }
-    assert!(worst_m < 5e-6, "round-trip drift {worst_m} m");
+    assert!(worst_m < 2e-8, "round-trip drift {worst_m} m");
 }
 
 #[test]
@@ -219,10 +257,55 @@ fn ups_round_trips() {
 }
 
 #[test]
-fn ups_inverse_series_error_matches_the_documented_bound() {
-    // The forward is closed-form, so a round trip measures the truncated
-    // inverse series alone. Sweep both polar caps: the documented figure is
-    // about 0.05 mm of latitude.
+fn ups_matches_geographiclib_to_nanometers() {
+    use UtmHemisphere::{North, South};
+    // GeographicLib 2.5 `PolarStereographic` in long double, on the exact
+    // values of these f64s: (lat, lon, hemisphere, easting, northing).
+    for &(lat, lon, hemisphere, easting, northing) in &[
+        (
+            84.0,
+            37.0,
+            North,
+            2_401_246.748_428_685,
+            1_467_527.580_305_685_8,
+        ),
+        (
+            89.5,
+            -120.0,
+            North,
+            1_951_924.984_840_284_8,
+            2_027_756.122_943_756_9,
+        ),
+        (
+            -80.0,
+            151.0,
+            South,
+            2_539_569.418_059_836_6,
+            1_026_591.002_536_043_4,
+        ),
+        (
+            -87.3,
+            12.5,
+            South,
+            2_064_892.393_570_063_3,
+            2_292_710.671_499_47,
+        ),
+    ] {
+        let u = Ups::try_from_coordinate(c(lat, lon)).unwrap();
+        assert_eq!(u.hemisphere(), hemisphere);
+        assert_close(u.easting_m(), easting, 1e-8);
+        assert_close(u.northing_m(), northing, 1e-8);
+        // 1e-13° is about 11 nm of latitude.
+        let back = ups(hemisphere, easting, northing).to_coordinate();
+        assert_close(back.lat(), lat, 1e-13);
+        assert_close(back.lon(), lon, 1e-13 / lat.to_radians().cos());
+    }
+}
+
+#[test]
+fn ups_inverse_error_matches_the_documented_bound() {
+    // The forward is closed-form, so a round trip measures the inverse's
+    // series alone. Sweep both polar caps.
     let worst_m = (0..=6000)
         .flat_map(|i| {
             let t = f64::from(i) * 0.001;
@@ -235,7 +318,7 @@ fn ups_inverse_series_error_matches_the_documented_bound() {
             (back.lat() - lat).abs().to_radians() * A_AXIS
         })
         .fold(0.0_f64, f64::max);
-    assert!(worst_m < 6e-5, "UPS inverse error {worst_m} m");
+    assert!(worst_m < 1e-8, "UPS inverse error {worst_m} m");
 }
 
 #[test]

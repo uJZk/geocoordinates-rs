@@ -32,6 +32,7 @@ pub const RENAMED: &[(&str, &str)] = &[
     ("Maidenhead::parse", "maidenhead_canonicalize"),
     ("Mgrs::parse", "mgrs_canonicalize"),
     ("PlusCode::parse", "plus_code_canonicalize"),
+    ("ShortPlusCode::parse", "short_plus_code_canonicalize"),
     ("Height::length", "height_meters"),
     ("MAX_LATITUDE", "web_mercator_max_latitude_deg"),
     ("MAX_TILE_ZOOM", "tile_max_zoom"),
@@ -42,16 +43,10 @@ pub const RENAMED: &[(&str, &str)] = &[
     ("Neighbor::index", "SpatialNeighbor.index"),
     ("NorthBearing::degrees", "NorthBearing.bearing_deg"),
     ("ParseOptions::for_format", "format_options_parse_options"),
-    // The `Place` record is every part at once, checked by `place_validate`.
-    ("Place::from_parts", "place_validate"),
-    ("Place::with_admin1", "Place.admin1_code"),
-    ("Place::with_admin2", "Place.admin2_code"),
-    ("Place::with_localized_name", "Place.localized_names"),
     // A record `{ grid, level }`, checked by `precision_validate`.
     ("Precision::geohash", "precision_validate"),
     ("Precision::h3", "precision_validate"),
     ("Precision::s2", "precision_validate"),
-    ("ReverseOptions::new", "reverse_options_default"),
     ("apply", "apply_exclusion_zones"),
     ("clusters_to_geojson", "clusters_in_view_geojson"),
     ("format", "format_coordinate"),
@@ -78,13 +73,12 @@ pub const ALLOWED: &[&str] = &[
     "Maidenhead::as_str",
     "Mgrs::as_str",
     "PlusCode::as_str",
+    "ShortPlusCode::as_str",
     "S2CellId::as_u64",
     // Deliberate: `ExclusionZone` is a data enum, so its variant is the getter.
     "ExclusionZone::bounds",
     "ExclusionZone::circle",
     "ExclusionZone::crs",
-    // Deliberate: the bindings do not compile the bundled dataset in.
-    "Gazetteer::bundled",
     // Deliberate: the FFI index holds coordinates, and its results carry each
     // entry's position for the caller's own payload lookup.
     "Neighbor::value",

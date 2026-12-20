@@ -156,14 +156,15 @@ class CoverageRatchet(GateTask):
 GRADLE_READS_CARGO = 'version = (findProperty("releaseVersion") as String?) ?: workspaceVersion\n'
 
 
+ROOT_MANIFEST = (
+    '[workspace.package]\nversion = "1.2.3"\n\n[package]\nname = "a"\nversion.workspace = true\n'
+)
+
+
 class VersionCheck(GateTask):
     def setUp(self):
         super().setUp()
-        self.write(
-            "Cargo.toml",
-            '[workspace.package]\nversion = "1.2.3"\n\n'
-            "[package]\nname = \"a\"\nversion.workspace = true\n",
-        )
+        self.write("Cargo.toml", ROOT_MANIFEST)
         self.write(
             "crates/geocoordinates-ffi/Cargo.toml",
             '[package]\nname = "b"\nversion.workspace = true\n',

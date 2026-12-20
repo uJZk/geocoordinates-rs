@@ -7,9 +7,8 @@ the 1.0 freeze.
 
 This file is the single contributor-facing record of that effort — what
 "stabilized" means, what the audit found, which issue and pull request closed
-each finding, and what remains open. `README.md` carries
-the user-facing surface table. This file is not in the published crate
-(the `include` allow-list in `Cargo.toml` leaves it out); it is a contributor plan, not API docs.
+each finding, and what remains open. `README.md` carries the user-facing surface table.
+This file is not in the published crate (the `include` allow-list in `Cargo.toml` leaves it out); it is a contributor plan, not API docs.
 
 ## What "stabilized" means
 
@@ -24,8 +23,7 @@ An item is stabilized when **all five** hold:
 3. **Executable docs.** It has a doc comment *with a compiling doctest*.
 4. **FFI parity.** It has one canonical FFI form, with semantics preserved
    across the boundary.
-5. **Edges tested.** Antimeridian, pole, and round-trip behavior are tested, not
-   assumed.
+5. **Edges tested.** Antimeridian, pole, and round-trip behavior are tested, not assumed.
 
 At 0.15.0 every subsystem in the README's surface table meets all five, on this
 evidence:
@@ -51,9 +49,8 @@ evidence:
    the boundary are pinned by the Python, Kotlin / Java, Swift and TypeScript
    behavioural tests each binding runs in CI (G14).
 5. Antimeridian, pole and round-trip behavior is pinned by the characterization
-   and property tests of #100 and by the regression test each C finding below
-   added. Since G18 and G18b closed, neither round-trip property excludes any
-   case.
+   and property tests of #100 and by the regression test each C finding below added.
+   Since G18 and G18b closed, neither round-trip property excludes any case.
 
 This section and the ledger below are the only place these claims are made;
 `README.md` links here rather than repeating them. **Known open defects** are
@@ -84,9 +81,8 @@ Each 0.15.0 figure names the command that produced it:
 ## Audit ledger
 
 Every finding is anchored to source by file and symbol, not by line number, so
-anchors survive edits. **Issue / PR** names the issue that owned the finding and
-the pull request that closed it; status is `open` until that pull request
-merges.
+anchors survive edits. **Issue / PR** names the issue that owned the finding and the
+pull request that closed it; status is `open` until that pull request merges.
 
 | # | Finding | Anchor | Issue / PR | Status |
 |---|---|---|---|---|
@@ -161,6 +157,14 @@ merges.
 | G52 | Once G35 made `GeoBounds` ungated, `privacy` still declared `privacy = ["index"]` though `src/privacy.rs` and `src/privacy/` name nothing from `crate::index`, so enabling `privacy` compiled the k-d tree, `SpatialIndex` and `Neighbor` for nothing | `Cargo.toml` (`[features]` `privacy`) | #282 / #295 | closed (#295: `privacy = []`: `index` is dropped from its list, so `privacy` alone no longer brings `index::SpatialIndex` and a caller who wants both enables both; `cluster` and `reverse` keep `index`, which they use, and `map` keeps it through `cluster`; the FFI crate's feature list is unchanged, since it enables `index` itself) |
 | G53 | `CaptureGeo::from_exif_with` / `from_xmp_with` were all-or-nothing: one invalid auxiliary tag (an unset `GPSAltitude = 0/0`, an `altitude_ref` of 4, a bearing of 360) discarded a latitude and longitude that were themselves valid, so a photo library adopting the crate lost the location of a file it had imported before, and a caller could recover only by clearing the field the error named and retrying | `src/exif/mod.rs` (`AuxiliaryTagPolicy`, `ExifOptions::invalid_auxiliary`, `ExifOptions::with_invalid_auxiliary`), `src/exif/build.rs` (`Tags::build`, `Auxiliary::keep`), `src/exif/xmp.rs` (`CaptureGeo::from_xmp_with`); ffi `src/exif.rs` (`AuxiliaryTagPolicy`, `ExifOptions`) | #274 / #307 | closed (#307: `Reject` stays the default and keeps today's errors; under `Drop` an invalid auxiliary tag is omitted with the other half of its value / Ref pair and one `fix.source.notes` entry, and a position error still fails. Additive in Rust, since `ExifOptions` is `#[non_exhaustive]`; breaking in the FFI, whose `ExifOptions` record gains a required field) |
 | G54 | The FFI `TryFrom<GeoBounds>` copied the core's crate-private `GeoBounds::from_edges` line for line (finding `FFI-IMP-001`), because the FFI crate could not call it, so the edge checks of the serde and FFI records could drift apart | `src/geodesy/bounds/edges.rs` (`GeoBoundsEdges`, `GeoBounds::from_edges`), `src/geodesy/bounds/edge_tests.rs`; ffi `src/geodesy/bounds.rs` (`TryFrom<GeoBounds>`) | #331 / #368, #379 / #380 | closed (#368 made `GeoBounds::from_edges` public so the FFI conversion calls it; #380 changed its signature to `from_edges(edges: GeoBoundsEdges)`, removing the positional `from_edges(south, west, north, east, crs)` with no alias. `GeoBoundsEdges { south, west, north, east, crs }` is an exhaustive record with public fields, like `Helmert`: its field set is fixed by definition and it holds no invariant, so `from_edges` validates it. Every edge is named at the call site, so the positional hazard G36 closed (four same-typed `f64`s in an order that GeoJSON's `bbox`, Nominatim's `boundingbox` and Overpass each spell differently) stays closed. The record is also the serde wire shape of `GeoBounds` (`#[serde(try_from = "GeoBoundsEdges")]`, replacing the private `GeoBoundsRepr`), and the FFI conversion builds it from the FFI record. Each edge is still checked on its own axis and named in `InvalidValue { field }`, and a `south` north of `north` is `from_corners`' `field: "south_west"`) |
+| G55 | `Coordinate::try_to_crs` failed with `InvalidValue { field: "height" }` for any orthometric height on a Helmert leg (NAD27, Tokyo, Pulkovo-1942), so the crate's own `CaptureGeo::from_exif` output for an EXIF fix with `GPSMapDatum = "TOKYO"` and an above-sea-level `GPSAltitude` (Tokyo + `Height::Orthometric`) could not be normalised to WGS-84, and every EXIF consumer had to strip the height, convert and re-attach it | `src/convert.rs` (`Coordinate::try_to_crs`, `helmert_leg`, `omitted_height_effect_m`), `src/convert/height_tests.rs`, `src/exif/tag_tests.rs`; ffi `src/core.rs` (`convert`, `ApproxCoordinate`) | #381 / — | closed (#381: a Helmert leg shifts an orthometric height's horizontal position as for ellipsoidal height 0 and carries `Height::Orthometric` through unchanged, as the China legs already did; the vertical datum is not converted. The leg's `Approx` bound grows by the omitted height's horizontal effect, measured on the target ellipsoid over every ellipsoidal height the point could have, `|H| + 110 m` (EGM2008's undulation range) `+ |d|` (the source ellipsoid's separation from WGS-84 there): about 1.4 cm at 40 m for Tokyo in Japan. Ellipsoidal heights keep the 3-D path; no signature changed and no `without_height` was added, since only input that failed before behaves differently) |
+| G56 | Under `AuxiliaryTagPolicy::Drop` (G53) a dropped tag was reported only as prose in `fix.source.notes` (`"{tags} invalid, dropped: {error}"`), beside the informational datum, date and unitless-speed notes, with the `Error` formatted in and discarded, so a caller counting drops by tag and cause had to match on the wording, which the crate forbids for `Error::Parse`'s `detail` | `src/exif/build.rs` (`AuxiliaryTag`, `DropReason`, `DroppedTag`, `Invalid`, `Auxiliary::keep`, `Auxiliary::record`, `Tags::build`), `src/exif/mod.rs` (`CaptureGeo::dropped`, `ExifRational::value`), `src/exif/xmp.rs` (`number`, `altitude_ref`, `stamp`), `src/exif/policy_tests.rs`; ffi `src/exif.rs` (`CaptureGeo`, `AuxiliaryTag`, `DropReason`, `DroppedTag`) | #382 / — | closed (#382: `CaptureGeo` gains `dropped: Vec<DroppedTag>`, in tag order; a `DroppedTag` is the pair left out (`AuxiliaryTag`: `Altitude`, `HPositioningError`, `Dop`, `TimeStamp`, `ImgDirection`, `Speed`, `Track`) and why (`DropReason`: `Unreadable`, `ZeroDenominator`, `Negative`, `OutOfRange`, `UnknownRef`, `MissingRef`), from the IFD and XMP paths alike, and a `GPSSpeed` with no `GPSSpeedRef` is reported as `MissingRef` under either policy. It carries no `Error`, which has no serde and cannot cross the FFI; the note keeps the error's text, unchanged. `DroppedTag` is `#[non_exhaustive]` with public fields and no public constructor, since only the crate builds one; both enums are exhaustive, as every FFI-mirrored data enum is. Additive in Rust, since `CaptureGeo` is `#[non_exhaustive]`, and `dropped` deserializes with `#[serde(default)]`; breaking in the FFI, whose output-only `CaptureGeo` record gains a field) |
+| G57 | The package declared `(MIT OR Apache-2.0) AND CC-BY-4.0` and shipped the 3.6 MB compressed GeoNames gazetteer to every consumer, though only `reverse-bundled` compiles it in, so a licence gate (cargo-deny reads the declared expression, not the features in use) had to admit CC BY for data no binary held | `Cargo.toml` (`license`, `include`, `reverse-bundled`); `crates/geocoordinates-geonames` (`CITIES1000`, `ATTRIBUTION`); `src/reverse/gazetteer.rs` (`BUNDLED`) | #383 / — | closed (#383: the gazetteer moved byte for byte into the `CC-BY-4.0` crate `geocoordinates-geonames`, with the CC BY 4.0 text and the attribution; `reverse-bundled` adds it as `dep:geocoordinates-geonames`, and `geocoordinates` is `MIT OR Apache-2.0` with no data file in its package. `mise run geonames-check` holds the file to the SHA-256 pinned when it was generated, since GeoNames keeps no past dump to rebuild it from, and `version-check` holds the core crate's requirement on it to the workspace version. No public item changed. Its first version is published by hand, as Trusted Publishing cannot create a crate) |
+| G58 | Offline reverse geocoding answered with the nearest populated place, which names a different place rather than a coarser one exactly where users look: measured on `223a944` against a boundary-based geocoder, the Las Vegas Strip read as Paradise, Toronto Pearson as Eringate-Centennial-West Deane (not Mississauga), Treasure Island as Chinatown 4.5 km off (not San Francisco), and a point offshore in Lake Ontario as Hamlin, NY, 33 km away. Doing it right needs boundary polygons, multilingual names and a data pipeline, a data product of its own and polygon work this crate rules out | `src/reverse/` (`Gazetteer`, `ReverseGeocoder`, `Place`), `Cargo.toml` (`reverse`, `reverse-bundled`), `crates/geocoordinates-gazetteer`, `crates/geocoordinates-geonames`; ffi `src/reverse.rs` | #385 / — | closed (#385: removed before 0.15.0, with the `reverse` and `reverse-bundled` features, both workspace crates, the `reverse` CI job and `reverse-test` / `geonames-check` tasks, and the FFI surface and its binding tests. `reverse` never reached crates.io (0.14.2 predates it), so no published consumer breaks, and `geocoordinates-geonames` is never published; G57's licence split is moot, the package carrying no data. `release-plz.toml`'s `[changelog]` skips the `reverse`-scoped commits and the `place_localized_name` export, so the 0.15.0 notes list neither its addition nor its removal: against 0.14.2 nothing changed. A boundary-based geocoder is the place for it) |
+| G59 | No result was bit-identical across targets: every transcendental (`sin`, `atan2`, `exp`, `ln`, `powf`, `hypot`, `cbrt`, …, 197 library call sites at `223a944`) called `std`, i.e. the platform's C libm (glibc, Apple libSystem, bionic, the MSVC CRT), which differ in the last bit; so did the Karney geodesic (`geographiclib-rs` 0.2.7) and h3o under its default `std` feature. Measured: at `master@223a944` the golden families (`tests/golden`) hash differently on x86_64 glibc and x86_64 musl in every family | every non-test `f64` transcendental call under `src/`; `Cargo.toml` (`geographiclib-rs`, `h3o`) | #386 / — | closed (#386: every call goes through the pure-Rust `libm` crate, and `clippy.toml`'s `disallowed-methods` denies the `std` forms, `powi` included (unit tests are exempt); the geodesic is a vendored libm fork compiled in by `src/geodesy/karney.rs`; h3o is built without `std`, so it uses `libm`. `tests/golden` pins one hash per API family, which x86_64 glibc, x86_64 musl and wasm32-wasip1 reproduce, and CI checks on x86_64 Linux, aarch64 macOS and wasm32 (`mise run golden` / `golden-wasm`). **Scope:** the core crate and every feature but `s2`, whose crate calls `std` trigonometry with no `libm` option; `h3` holds only while h3o's `std` feature stays off, which Cargo's feature unification lets another crate in a consumer's graph turn back on. `tests/golden` pins the core families and one each for `h3`, `map`, `cluster`, `index` (`SpatialIndex::nearest` / `within`), `geotag` (`Track::locate` under both interpolations, `estimate_offset`) and `privacy`; `exif` and the interchange and sensor parsers have no family of their own, since the only transcendentals they reach are the pinned geodesy routines. **Vendoring:** the submodule `vendor/geographiclib-rs` tracks the `vendor` branch of justin13888/geographiclib-rs (0.2.7 plus `libm` and the changes that let it mount as modules, MIT; the `libm` branch is the same with its `Cargo.toml`, which `cargo package` would not ship under), dropped once upstream ships a `libm` option, requested in georust/geographiclib-rs#77. **Cost** (x86_64 glibc, `cargo bench`, median before → after on the same inputs): the Karney geodesic is faster (`geodesic_distance` 908 → 769 ns, `intersection` 84 → 75 µs), `haversine_distance` 63 → 57 ns, GCJ-02 and ECEF unchanged, `Utm::try_from_coordinate` 226 → 297 ns (1.31×, the largest slowdown); `spatial_index` and `cluster` stay within run-to-run noise, 0.36–1.30×, nothing past 1.5×) |
+| G60 | UTM, UPS and rhumb-line results were coarser than the docs of a library that promises round-off accuracy should have to admit. Measured against GeographicLib 2.5 in long double at 40 000 points, the maxima were 200 nm for the UTM forward projection, 2.5 µm for its inverse, 47 µm for the UPS inverse, and 2.9 µm for a rhumb destination | `src/geodesy/series.rs`; `src/grids/utm.rs`, `src/geodesy/rhumb.rs` | #390 / — | closed (#390: the Krüger series run to 6th order, the UPS latitude inverts through the same series, and the maxima are 5.1 nm, 4.9 nm, 2.3 nm and 4.9 nm) |
+| G61 | `PlusCode::encode` floored the `f64` product rather than the decimal a coordinate stands for, so a point written on a cell's edge could land in the next cell: (40.6, 129.7) at length 8 gave `8QGFJM2X+` where the Open Location Code data has `8QGFJP22+`, and 25 of its 254 applicable encoding rows differed | `src/grids/encoded/plus_code.rs` (`floor_units`) | #390 / — | closed (#390: integer arithmetic on the shortest decimal; the project's encoding, decoding, validity and short code data are vendored in `tests/open-location-code/` and every applicable row matches) |
+| G62 | Primitives a boundary-based geocoder needs had no form here: the great-circle bearing, destination, midpoint and intermediate point; UTM on a neighboring zone's grid; the corner of an MGRS square; the edges of a geohash or Plus Code cell; short Plus Codes | `src/geodesy/spherical/direct.rs`, `src/grids/utm/extended.rs`, `src/grids/mgrs/corner.rs`, `src/grids/encoded/` | #390 / — | closed (#390: the `_spherical` functions, `ExtendedUtm`, `Mgrs::south_west`, `bounds` on `Geohash` and `PlusCode`, and `ShortPlusCode`, each with its FFI form. ENU from and to a raw `Ecef` was measured and left out: through `Coordinate` the largest error within 1 000 km of the origin is 7.1 nm against 2.7 nm direct, both round-off in values of 6 400 km) |
 | C20 | The free-text parser rewrote an uppercase `S` after a seconds number into the seconds unit, so `"10d30m15S, 20d10m5E"` came back as 10.504° **North** with confidence 0.9 | `src/parse/text/normalize.rs` (`rewrite_unit_letters`) | #170 / #188 | closed (#188: only a lowercase `s` after a seconds number is the unit, as `SymbolStyle::Letters` writes it; an uppercase `S` stays a hemisphere letter, so the example parses as South with confidence 1.0) |
 | C21 | Untrusted interchange input was unbounded: a GeoJSON position with fewer than two numbers was silently dropped, shifting every later index, and WKT parentheses and KML elements nested without limit through recursive walks, so a deep document could overflow the stack | `src/parse/interchange.rs` (`parse_geojson`, `parse_wkt`, then `from_geojson` / `from_wkt`, `MAX_WKT_DEPTH`), `src/parse/interchange/xml_scan.rs` (`MAX_KML_DEPTH`) | #171 / #189 | closed (#189: a short GeoJSON position is an `Error::Parse` naming its true index; WKT deeper than 128 levels and KML deeper than 32 are rejected by a pre-scan, now `ParseErrorKind::TooDeep` since G23; the crate's own geometry walks use an explicit stack, and 100 000-deep inputs return `Err` promptly) |
 | C22 | `Gcj02::to_wgs84_fast` claimed its 6 m bound even where the step crossed the GCJ-02 box edge (`Gcj02::new(40.0, 72.006)`: forward image about 340 m off); `convert` routed BD-09 → GCJ-02 through the WGS-84 hub, doubling the bound and picking up the GCJ-02 inverse's residual near the box edge; and BD-09 had no fast inverse to WGS-84 | `src/china/gcj02.rs` (`Gcj02::to_wgs84_fast`, `fast_bound_m`), `src/convert.rs` (`convert`), `src/china/bd09.rs` (`Bd09::try_to_wgs84_fast`); ffi `src/china.rs` (`bd09_to_wgs84_fast`) | #172 / #191 | closed (#191: the fast GCJ-02 inverse checks its candidate once through the forward offset and reports 6 m plus any residual beyond it; `convert` takes the direct `Bd09::try_to_gcj02_refined` path, bounded at 0.5 m; `Bd09::try_to_wgs84_fast` composes the two fast inverses and sums their bounds, mirrored as `bd09_to_wgs84_fast`) |
@@ -289,6 +293,11 @@ maintenance that closed no finding.
 | #272 | #308 | Reconcile `AGENTS.md`, both READMEs, the crate docs and this ledger with the settled API; re-measure the baseline | — |
 | #331 | #368 | `GeoBounds::from_edges` is public, and the FFI `GeoBounds` conversion delegates to it, amending G36 | G54 |
 | #379 | #380 | `GeoBounds::from_edges` takes the named-edge `GeoBoundsEdges` record instead of four positional `f64`s | G54 |
+| #281 | #384 | Full-tree mutation testing redone: 48 round-robin shards of the whole workspace (the FFI mirror and the gazetteer builder join the run), gated on a shrink-only `mutants-baseline.txt` | — |
+| #382 | — | `CaptureGeo::dropped` reports each auxiliary tag left out as a typed `DroppedTag` (tag and reason), not only as a prose note | G56 |
+| #385 | — | Reverse geocoding, the gazetteer builder and the GeoNames data crate are removed before 0.15.0 | G58 |
+| #386 | — | Every result is bit-identical across targets: maths through `libm` (clippy-enforced), a vendored libm fork of the Karney geodesic, h3o without `std`, and golden hashes checked on three targets | G59 |
+| #390 | — | What placewise needs to take its coordinate maths from here: 6th-order UTM, UPS and rhumb series, great-circle direct forms, `ExtendedUtm`, `Mgrs::south_west`, cell `bounds`, `ShortPlusCode`, and Plus Codes encoded from the written decimal | G60, G61, G62 |
 
 ## 0.15.0 gate checklist
 
@@ -314,12 +323,11 @@ bindings item below says which part of it could not be re-measured. The release 
   525 pass at `f1eef54`, as at `1f122d1` (515 examples and 10 `compile_fail` pins).
 - [ ] `mise run bindings` regenerates cleanly for all four languages, and each
   language's tests pass. Not yet re-measured in full: FFI run 44834520673 at
-  `1f122d1` builds the `cdylib`, generates the Python, Kotlin and Swift
-  bindings, builds the WASM / TypeScript package and passes the Python and JVM
-  tests, but its macOS Swift package build (`swift test`) was cancelled, so
-  Swift has no green run on the settled surface. FFI run 39013401997 at
-  `ef195ff` (#212), which this item cited before the pre-1.0 audit, had every
-  language green.
+  `1f122d1` builds the `cdylib`, generates the Python, Kotlin and Swift bindings,
+  builds the WASM / TypeScript package and passes the Python and JVM tests, but its
+  macOS Swift package build (`swift test`) was cancelled, so Swift has no green run
+  on the settled surface. FFI run 39013401997 at `ef195ff` (#212), which this item
+  cited before the pre-1.0 audit, had every language green.
 - [x] `cargo run --all-features --example flagship` passes and exercises the
   eight core capability groups — "All 8 core capability groups passed." on
   `f1eef54` with only the banner and that closing line reworded; the
@@ -408,9 +416,8 @@ level marker, which panicked, is an error). Each corrects an output the
 
 Since #200 set `semver_check = false` in `release-plz.toml`, the release PR
 carries no semver header at all; the changelog's `[**breaking**]` markers, which
-come from the Conventional Commit `!`, are the record. Running
-`cargo semver-checks` as a required CI check waits for the 1.0 freeze (below),
-since every 0.x minor may break.
+come from the Conventional Commit `!`, are the record. Running `cargo semver-checks`
+as a required CI check waits for the 1.0 freeze (below), since every 0.x minor may break.
 
 0.x means each minor may break. **0.15.0 breaks freely and deliberately**, so the
 surface that gets dogfooded is the one intended for the 1.0 freeze.
@@ -442,6 +449,9 @@ be reached from the released surface.
   centroid of a set of points are not polygon ops, and are on the roadmap below.
 - **Rendering static map images** — the `map` feature computes view math and
   GeoJSON layers; clients draw them.
+- **Reverse geocoding** — naming the place a point is in needs boundary polygons,
+  multilingual names and a data pipeline; a boundary-based
+  geocoder, [placewise](https://github.com/amolvenkataraman/placewise), owns it (G58).
 
 ## Roadmap — photo-library geo
 
@@ -459,7 +469,7 @@ is `geodesy::GeoBounds`, in every build, rather than part of `index`.
 |---|---|---|---|---|
 | #221 | `exif` | Already-read EXIF/XMP GPS tag values to a `Fix` | — | #236 |
 | #222 | `index` | Antimeridian-aware geographic bounds; spatial index queries (`GeoBounds` since ungated, #283) | — | #230 |
-| #223 | `reverse`, `reverse-bundled` | Offline reverse geocoding behind a trait; `reverse-bundled` embeds the data | #222 | #242 |
+| #223 | `reverse`, `reverse-bundled` | Offline reverse geocoding behind a trait; `reverse-bundled` embeds the data. Removed before 0.15.0 (#385, G58) | #222 | #242 |
 | #224 | `cluster` | Geodesic centroid and point clustering | #222 | #240 |
 | #225 | `map` | Web Mercator, tile and viewport math with GeoJSON layer output | #222, #224 | #244 |
 | #226 | `geotag` | Track-based geotagging | #221 | #245 |
@@ -545,44 +555,13 @@ levels of a 40-byte `Option<Node>` plus a 16-byte `keys` entry), which neither `
 nor emptying the index reclaims: a long-lived index under steady insert and remove grows
 without bound at a constant `len()`, until the caller rebuilds it over the live points.
 
-### `reverse`: the data, its size, and what a lookup costs
+### `reverse`: removed before 0.15.0
 
-`reverse` is implemented on master, on `index`. A `Gazetteer` resolves a point to its
-nearest populated place within `ReverseOptions::max_distance` (50 km by default) and to
-`None` beyond it; filters by class or population widen the k-nearest search fourfold
-until a place passes or the search passes the limit. GCJ-02 / BD-09 and the classic
-datums go through `Coordinate::try_to_crs` to WGS-84 first, and `Place::query` carries
-that bound.
-
-The file format (specified in `src/reverse/mod.rs`) is versioned, checksummed with
-CRC-32, and read by a loader that checks every count against the bytes left before
-allocating, so a hostile file is a `Parse` error and memory stays proportional to its
-length. `crates/geocoordinates-gazetteer` is its only writer, and the core tests build
-their fixtures with it, so reader and writer cannot drift apart unnoticed.
-
-`reverse-bundled` embeds GeoNames `cities1000` of 2026-11-03 without alternate names:
-171,703 places, 6,043,248 bytes in the binary and 3,592,449 gzip-compressed (2,993,584
-with xz), under the issue's budget of about 5 MB compressed. Coordinates are stored in
-1e-5° (at most 0.56 m of rounding), which is GeoNames' own precision. The bindings do not
-embed it: a mobile or web consumer ships the file and loads it from bytes or a path.
-
-Timings are one release run on one machine: `cargo bench --features reverse-bundled
---bench reverse`, read for scale and not as absolute numbers.
-
-| Operation | Time |
-|---|---|
-| `Gazetteer::bundled` (decode + index) | 76 ms |
-| `reverse`, within 10 km of a place | 5.8 µs |
-| `reverse`, a point uniform on the sphere (83% open ocean or wilderness) | 7.2 µs |
-| `reverse`, `min_feature_class` of `Admin2Seat` | 9.0 µs |
-| `reverse`, GCJ-02 input | 5.8 µs |
-
-Two limits are stated rather than hidden. The nearest populated place is a proxy for
-"the place a point is in": GeoNames has no boundaries, so a point near a border can
-resolve to the town across it, and a city's own center can lose to one of its listed
-neighbourhoods (`FeatureClass::Section`) unless the caller sets a class floor. And
-GeoNames is CC BY 4.0, so the crate's licence expression is `(MIT OR Apache-2.0) AND
-CC-BY-4.0` and `Gazetteer::attribution` returns the credit an application must show.
+`reverse` landed (#242) and was removed (#385) before any release carried it. A
+nearest-populated-place lookup over GeoNames `cities1000` names the wrong place, not a
+coarser one, where users notice (G58): GeoNames has no boundaries, so a point resolves
+to a neighbourhood, the next town, or a town across a lake. Answering "the place a
+point is in" needs boundary polygons and a data pipeline, which are out of scope here.
 
 ### `map`: what the view math promises
 
