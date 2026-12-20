@@ -4,7 +4,10 @@
 use geocoordinates as gc;
 
 use crate::core::approx_coordinate;
-use crate::{ApproxCoordinate, Coordinate, GeoError};
+use crate::{ApproxCoordinate, Coordinate, GeoBounds, GeoError};
+
+mod extended_utm; // UTM on the grid of a chosen zone
+pub use extended_utm::*;
 
 // --- Grid systems (Plus Code, geohash, Maidenhead) ---
 
@@ -33,6 +36,17 @@ pub fn plus_code_decode(code: String) -> Result<ApproxCoordinate, GeoError> {
     Ok(approx_coordinate(pc.decode()))
 }
 
+/// The extent of a full Plus Code's cell, as a WGS-84 box. The box holds all
+/// four edges, though the north and east ones belong to the neighboring cells.
+///
+/// # Errors
+/// Returns a [`GeoError`] for a malformed or short code.
+#[uniffi::export]
+pub fn plus_code_bounds(code: String) -> Result<GeoBounds, GeoError> {
+    let pc = gc::grids::PlusCode::parse(&code).map_err(GeoError::from)?;
+    Ok(pc.bounds().into())
+}
+
 /// Validate a full Open Location Code and return its canonical (trimmed,
 /// uppercase) form — the FFI form of `PlusCode::parse` and
 /// `Display`.
@@ -44,6 +58,47 @@ pub fn plus_code_canonicalize(code: String) -> Result<String, GeoError> {
     gc::grids::PlusCode::parse(&code)
         .map(String::from)
         .map_err(Into::into)
+}
+
+/// The shortest form of a full Plus Code that still recovers to it from near
+/// `reference`, e.g. `9G8F+6W`, or nothing when `reference` is 0.3° or more from
+/// the cell's center in latitude or longitude or the code is padded.
+///
+/// # Errors
+/// Returns [`GeoError::InvalidGridRef`] for a malformed or short code,
+/// [`GeoError::CrsMismatch`] for a non-WGS-84 `reference`, and
+/// [`GeoError::OutOfRange`] / [`GeoError::InvalidValue`] (field `height`) for an
+/// invalid coordinate record.
+#[uniffi::export]
+pub fn plus_code_shorten(code: String, reference: Coordinate) -> Result<Option<String>, GeoError> {
+    let short = gc::grids::PlusCode::parse(&code)?.shorten(reference.try_into()?)?;
+    Ok(short.map(String::from))
+}
+
+/// The full Plus Code nearest `reference` that ends in the short code `code`.
+///
+/// # Errors
+/// Returns [`GeoError::InvalidGridRef`] for a malformed or full code,
+/// [`GeoError::CrsMismatch`] for a non-WGS-84 `reference`, and
+/// [`GeoError::OutOfRange`] / [`GeoError::InvalidValue`] (field `height`) for an
+/// invalid coordinate record.
+#[uniffi::export]
+pub fn short_plus_code_recover_nearest(
+    code: String,
+    reference: Coordinate,
+) -> Result<String, GeoError> {
+    let short = gc::grids::ShortPlusCode::parse(&code)?;
+    Ok(short.recover_nearest(reference.try_into()?)?.into())
+}
+
+/// Validate a short Plus Code and return its canonical (trimmed, uppercase)
+/// form: the FFI form of `ShortPlusCode::parse` and `Display`.
+///
+/// # Errors
+/// Returns [`GeoError::InvalidGridRef`] for a malformed or full code.
+#[uniffi::export]
+pub fn short_plus_code_canonicalize(code: String) -> Result<String, GeoError> {
+    Ok(gc::grids::ShortPlusCode::parse(&code)?.into())
 }
 
 /// Encode a WGS-84 coordinate to a geohash of `length` characters (1–12).
@@ -69,6 +124,17 @@ pub fn geohash_encode(coord: Coordinate, length: u8) -> Result<String, GeoError>
 pub fn geohash_decode(code: String) -> Result<ApproxCoordinate, GeoError> {
     let gh = gc::grids::Geohash::parse(&code).map_err(GeoError::from)?;
     Ok(approx_coordinate(gh.decode()))
+}
+
+/// The extent of a geohash cell, as a WGS-84 box. The box holds all four edges,
+/// though the north and east ones belong to the neighboring cells.
+///
+/// # Errors
+/// Returns a [`GeoError`] for empty, overlong, or non-base-32 input.
+#[uniffi::export]
+pub fn geohash_bounds(code: String) -> Result<GeoBounds, GeoError> {
+    let gh = gc::grids::Geohash::parse(&code).map_err(GeoError::from)?;
+    Ok(gh.bounds().into())
 }
 
 /// Validate a 1–12 character geohash and return its canonical (trimmed,
@@ -249,8 +315,8 @@ pub fn utm_validate(utm: Utm) -> Result<(), GeoError> {
     gc::grids::Utm::try_from(utm).map(drop)
 }
 
-/// UTM → geodetic WGS-84 coordinate, by the 4th-order Karney–Krüger inverse
-/// series (sub-millimeter within the UTM domain; not exact). The point lies
+/// UTM → geodetic WGS-84 coordinate, by the 6th-order Karney–Krüger inverse
+/// series (within about 10 nm, which is `f64` round-off). The point lies
 /// in the record's zone and hemisphere, so `utm_from_coordinate` on it gives
 /// the record back.
 ///
@@ -312,10 +378,9 @@ pub fn ups_validate(ups: Ups) -> Result<(), GeoError> {
 }
 
 /// UPS → geodetic WGS-84 coordinate, by the inverse polar stereographic
-/// projection with a latitude series truncated at `e⁶` (about 0.05 mm; not
-/// exact). The longitude is wrapped into `[-180, 180)`, and the point lies in
-/// the record's polar cap, so `ups_from_coordinate` on it gives the record
-/// back.
+/// projection (within about 10 nm, which is `f64` round-off). The longitude is
+/// wrapped into `[-180, 180)`, and the point lies in the record's polar cap, so
+/// `ups_from_coordinate` on it gives the record back.
 ///
 /// # Errors
 /// `GeoError::InvalidValue` naming the field (`easting` or `northing`) when
@@ -407,6 +472,21 @@ pub fn mgrs_from_coordinate(
 pub fn mgrs_to_coordinate(mgrs: String) -> Result<ApproxCoordinate, GeoError> {
     let parsed = gc::grids::Mgrs::parse(&mgrs).map_err(GeoError::from)?;
     Ok(approx_coordinate(parsed.to_coordinate()))
+}
+
+/// The south-west corner of the square an MGRS string names: the grid position
+/// its digits spell, in geodetic WGS-84 (within about 10 nm). South and west
+/// are the grid's, so the square is no latitude / longitude box. The corner is
+/// the nominal square's even where the grid-zone designator truncates it, and
+/// encoding it may name a neighboring square, as it lies on their shared edge.
+///
+/// # Errors
+/// `GeoError::InvalidGridRef` when the string is not a valid MGRS reference.
+#[uniffi::export]
+pub fn mgrs_south_west(mgrs: String) -> Result<Coordinate, GeoError> {
+    gc::grids::Mgrs::parse(&mgrs)
+        .map(|m| m.south_west().into())
+        .map_err(GeoError::from)
 }
 
 /// The square size implied by an MGRS string's digit count.

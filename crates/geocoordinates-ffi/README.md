@@ -32,9 +32,6 @@ explicit `max_error_m`.
 | `ClusterIndex` (`insert` / `remove` take `&mut self`) | the object `ClusterIndex`, whose updates take a lock |
 | `Approx<Coordinate>` inside a cluster | flat `centroid` and `centroid_max_error_m` fields on `Cluster` and `MapCluster` |
 | `[ExifRational; 3]` (a tag of three rationals) | the named records `ExifDms` and `ExifTime` |
-| `ReverseGeocoder` trait | the foreign trait `ReverseGeocoder`: Swift, Kotlin, Python or TypeScript code implements it (a `CLGeocoder` adapter, say), `reverse_geocode` calls any implementation and checks the `Place` it returns, and `gazetteer_as_reverse_geocoder` passes a `Gazetteer` as one |
-| `Approx<Coordinate>` inside a `Place` | flat `query` and `query_max_error_m` fields |
-| `Gazetteer::bundled` (`reverse-bundled`) | none: the bindings do not compile the 6 MB dataset in; load a gazetteer file with `Gazetteer.from_bytes` or `Gazetteer.open` |
 | `map::clusters_to_geojson` (takes checked `MapCluster`s) | `clusters_in_view_geojson`, the view query and the layer in one call, since a `MapCluster` record cannot become a checked core cluster again |
 | `map::MAX_LATITUDE` / `map::MAX_TILE_ZOOM` (constants) | `web_mercator_max_latitude_deg` / `tile_max_zoom` |
 | `Representation::MAX_DD_DECIMALS` / `MAX_DMS_SECOND_DECIMALS` / `MAX_DDM_MINUTE_DECIMALS` (associated constants) | `representation_max_dd_decimals` / `representation_max_dms_second_decimals` / `representation_max_ddm_minute_decimals`, getters prefixed with the type |
@@ -57,9 +54,9 @@ cannot name the mangled member. The JVM artifact therefore ships a small
 hand-written shim in the package `io.github.justin13888.geocoordinates`, in
 [`jvm/src/shim/`](https://github.com/justin13888/geocoordinates-rs/tree/master/crates/geocoordinates-ffi/jvm/src/shim/kotlin/io/github/justin13888/geocoordinates).
 Its holder objects (`S2Cells`, `H3Cells`, `Grids`, `Angles`, `Formats`,
-`Tiles`, `Clusters`, `SpatialIndexes`, `Tracks`, `Gazetteers`, `Places`,
-`Exif`, `Privacy`, `GeoErrors`) offer each such export, record factory and
-field as a static method over Java's own types:
+`Tiles`, `Clusters`, `SpatialIndexes`, `Tracks`, `Exif`, `Privacy`,
+`GeoErrors`) offer each such export, record factory and field as a static
+method over Java's own types:
 
 - A `u8` or `u16` crosses as an `int` and a `u32` as a `long`, holding the
   value itself. The shim checks it against the unsigned range on the way in
@@ -82,8 +79,7 @@ Free functions keep their export's name (`Grids.utmZoneFor`). A record
 factory is named after its record (`Tiles.tile(z, x, y)`). A field getter is
 the record and field names (`Tiles.tileX`), and an object method is the
 object and method names (`Clusters.clusterIndexInsert`). Records Java fills
-field by field get setters too: `Exif.setExifGpsAltitudeRef`,
-`Places.setPlacePopulation` and `Places.setReverseOptionsMinPopulation`. Any
+field by field get setters too, such as `Exif.setExifGpsAltitudeRef`. Any
 other record is rebuilt through its factory. Kotlin callers use the generated
 API directly.
 
@@ -121,7 +117,7 @@ Every export follows one scheme, so a name reads the same in every language
   in `_px` (`tile_px`, `padding_px`). A record field holding meters ends in
   `_m` the same way, whether it is a magnitude or a projected or Cartesian
   component: `Ecef` `x_m` / `y_m` / `z_m`, `Enu` `east_m` / `north_m` /
-  `up_m`, `Ned` `north_m` / `east_m` / `down_m`, `Utm` and `Ups`
+  `up_m`, `Ned` `north_m` / `east_m` / `down_m`, `Utm`, `ExtendedUtm` and `Ups`
   `easting_m` / `northing_m`, `BaiduMercator` and `WebMercator` `x_m` /
   `y_m`, `Helmert` `tx_m` / `ty_m` / `tz_m`, `Aer` `range_m`, and
   `ApproxWgs84` `max_error_m`. Exceptions, where the unit is already fixed elsewhere or there is
@@ -142,7 +138,7 @@ Every export follows one scheme, so a name reads the same in every language
     carry the tag's raw value, not a crate magnitude;
   - a dimensionless value has no unit to name: a confidence in `[0, 1]`
     (`confidence_new(value)`), a fraction of a path
-    (`intermediate(fraction)`), a fractional zoom level (`zoom` in
+    (`intermediate(fraction)`, `intermediate_spherical(fraction)`), a fractional zoom level (`zoom` in
     `world_pixel_from_coordinate`, `world_pixel_to_coordinate`,
     `clusters_in_view` and `clusters_in_view_geojson`, `max_zoom` in
     `fit_bounds`), a sign (`hemisphere_sign` returns `-1.0` or `+1.0`), and
@@ -156,13 +152,13 @@ Every export follows one scheme, so a name reads the same in every language
   names for the text readers.
 - **`<record>_validate` for every invariant record.** `Coordinate`, `Wgs84`,
   `Gcj02`, `Bd09`, `BaiduMercator`, `Dms`, `Ddm`, `Ellipsoid`, `Enu`, `Ned`,
-  `Aer`, `Ecef`, `DatumTransform`, `Utm`, `Ups`, `H3Cell` (`h3_validate`),
+  `Aer`, `Ecef`, `DatumTransform`, `Utm`, `ExtendedUtm`, `Ups`, `H3Cell` (`h3_validate`),
   `S2CellId` (`s2_validate`), `Accuracy`, `Confidence`, `GeoBounds`, `Cluster`,
-  `Visit`, `Place`, `WebMercator`, `Tile`, `Viewport`, `Camera`, `Precision` and
+  `Visit`, `WebMercator`, `Tile`, `Viewport`, `Camera`, `Precision` and
   `ExclusionZone` each have one. No
   `<record>_new` is added that would only copy its arguments in and validate
   them; one exists where construction derives or normalizes a field
-  (`aer_new`, `raw_source_new`, and `place_new`, which computes the distance), beside the constructors that predate that
+  (`aer_new` and `raw_source_new`), beside the constructors that predate that
   rule (`coordinate_new`, `accuracy_new`, `confidence_new`,
   `datum_transform_new`). The `Approx*` records are the exception: every
   export that returns one is a decoder, `convert`, `centroid` or a China inverse,
@@ -171,8 +167,9 @@ Every export follows one scheme, so a name reads the same in every language
   the same way, and the `ExifGps` / `XmpGps` inputs hold no invariant: they are
   checked as they are read.
 - **`<grid>_canonicalize` for grid codes.** `plus_code_canonicalize`,
-  `geohash_canonicalize`, `maidenhead_canonicalize`, `mgrs_canonicalize` and
-  `quadkey_canonicalize` validate a code and return its canonical form.
+  `short_plus_code_canonicalize`, `geohash_canonicalize`,
+  `maidenhead_canonicalize`, `mgrs_canonicalize` and `quadkey_canonicalize`
+  validate a code and return its canonical form.
 - **Errors.** Every function that can fail throws the one `GeoError` type and
   documents which variants it raises under `# Errors`.
 - **Exactness survives the boundary.** Approximate inverses keep their

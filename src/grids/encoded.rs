@@ -9,9 +9,10 @@
 //! parsing that string back returns an equal value.
 //!
 //! Encoding a point into a cell is exact; `decode` returns the cell **center**
-//! wrapped in [`Approx`]. Its [`max_error`](Approx::max_error) is the largest WGS-84 geodesic
-//! (Karney) distance from the center to the cell's four corners, which is a
-//! true upper bound on the distance to any point of the cell: along a meridian
+//! wrapped in [`Approx`], and `bounds` on a Plus Code or a geohash the cell's
+//! edges as a [`GeoBounds`]. The center's [`max_error`](Approx::max_error) is
+//! the largest WGS-84 geodesic (Karney) distance from it to the cell's four
+//! corners, which is a true upper bound on the distance to any point of the cell: along a meridian
 //! or a parallel the distance from a fixed point grows monotonically away from
 //! its nearest point, so it peaks at a corner.
 //!
@@ -29,19 +30,21 @@
 //! [`FromStr`]: core::str::FromStr
 
 use crate::approx::Approx;
-use crate::coord::Coordinate;
+use crate::coord::{Coordinate, Crs};
 use crate::error::Result;
-use crate::geodesy::farthest_geodesic_m;
+use crate::geodesy::{GeoBounds, GeoBoundsEdges, farthest_geodesic_m};
 
 mod geohash;
 mod maidenhead;
 mod plus_code;
+mod short_plus_code;
 
 #[cfg(feature = "privacy")]
 pub(crate) use geohash::GEOHASH_MAX_LENGTH;
 pub use geohash::Geohash;
 pub use maidenhead::Maidenhead;
 pub use plus_code::PlusCode;
+pub use short_plus_code::ShortPlusCode;
 
 /// The string conversions every code type shares: `TryFrom<String>` and
 /// `FromStr` (validating through the inherent `parse`), `From<Self> for String`,
@@ -95,7 +98,36 @@ macro_rules! string_conversions {
     )+};
 }
 
-string_conversions!(Geohash, Maidenhead, PlusCode);
+string_conversions!(Geohash, Maidenhead, PlusCode, ShortPlusCode);
+
+/// A cell's edges, in degrees. Every cell lies inside the globe: no latitude
+/// beyond ±90°, no longitude beyond ±180°.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Cell {
+    south: f64,
+    west: f64,
+    north: f64,
+    east: f64,
+}
+
+impl Cell {
+    /// The cell's center, with its distance to the farthest corner.
+    fn center(self) -> Approx<Coordinate> {
+        cell_center(self.south, self.north, self.west, self.east)
+    }
+
+    /// The cell as a WGS-84 box.
+    fn bounds(self) -> GeoBounds {
+        GeoBounds::from_edges(GeoBoundsEdges {
+            south: self.south,
+            west: self.west,
+            north: self.north,
+            east: self.east,
+            crs: Crs::Wgs84,
+        })
+        .expect("a cell's edges are valid bounds")
+    }
+}
 
 /// Midpoint of a `[lo, hi]` range.
 fn midpoint(lo: f64, hi: f64) -> f64 {
@@ -116,7 +148,7 @@ fn cell_center(lat_lo: f64, lat_hi: f64, lon_lo: f64, lon_hi: f64) -> Approx<Coo
         midpoint(lat_lo, lat_hi),
         midpoint(lon_lo, lon_hi),
         None,
-        crate::Crs::Wgs84,
+        Crs::Wgs84,
     );
     let corners = [
         (lat_lo, lon_lo),
@@ -128,5 +160,7 @@ fn cell_center(lat_lo: f64, lat_hi: f64, lon_lo: f64, lon_hi: f64) -> Approx<Coo
     Approx::from_valid(center, max_error_m)
 }
 
+#[cfg(test)]
+mod bounds_tests;
 #[cfg(test)]
 mod tests;

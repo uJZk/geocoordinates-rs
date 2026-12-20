@@ -23,6 +23,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
+          submodules: true
           fetch-depth: 0
           persist-credentials: false
       - name: Install Rust toolchain
@@ -50,8 +51,11 @@ jobs:
           RELEASES: ${{ steps.release-plz.outputs.releases }}
         run: |
           set -uo pipefail
-          tag=$(printf '%s' "$RELEASES" | jq -r '.[0].tag')
-          version=$(printf '%s' "$RELEASES" | jq -r '.[0].version')
+          # The bindings release the `geocoordinates` crate, so pick its entry by
+          # name rather than by position in release-plz's list.
+          core='[.[] | select(.package_name == "geocoordinates")][0]'
+          tag=$(printf '%s' "$RELEASES" | jq -r "$core.tag")
+          version=$(printf '%s' "$RELEASES" | jq -r "$core.version")
           [ -n "$tag" ] && [ "$tag" != "null" ] || { echo "::error::no tag in release output"; exit 1; }
           echo "Dispatching binding workflows for tag=$tag version=$version"
           rc=0
@@ -80,6 +84,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
+          submodules: true
           fetch-depth: 0
           persist-credentials: false
       - name: Install Rust toolchain

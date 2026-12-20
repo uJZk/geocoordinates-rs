@@ -5,7 +5,9 @@
 //! geodesics are delegated to
 //! [`geographiclib-rs`](https://docs.rs/geographiclib-rs) — the validated Rust
 //! port of Karney's GeographicLib (and the same engine the `geo` crate uses) —
-//! rather than re-deriving it. Everything else (haversine, ellipsoidal
+//! rather than re-deriving it. It is compiled in from a vendored fork that
+//! computes through `libm`, like the rest of the crate, so a geodesic is
+//! bit-identical on every target. Everything else (haversine, ellipsoidal
 //! rhumb/loxodrome, ECEF, ENU/NED/AER, datum/ellipsoid parameters tied to our
 //! [`Crs`](crate::Crs)) is implemented here directly.
 //!
@@ -29,6 +31,8 @@
 //! micrometre, and states its stopping rule.
 //!
 //! The great-circle routines on the IUGG mean sphere — [`haversine_distance`],
+//! [`initial_bearing_spherical`], [`destination_spherical`],
+//! [`intermediate_spherical`] / [`midpoint_spherical`],
 //! [`cross_track_distance_spherical`] / [`along_track_distance_spherical`], and
 //! [`intersection_spherical`] — sit beside the ellipsoidal rhumb-line routines
 //! ([`rhumb_distance`] / [`rhumb_bearing`] / [`rhumb_destination`]). Every
@@ -80,9 +84,10 @@ mod ecef; // ECEF geocentric coordinates
 mod ellipsoid; // reference ellipsoid parameters
 mod frames; // local tangent frames (ENU/NED/AER)
 mod geodesic; // ellipsoidal (Karney) geodesics
+pub(crate) mod karney; // the vendored Karney geodesic engine (libm fork of geographiclib-rs)
 mod rhumb; // rhumb/loxodrome on the datum ellipsoid
 pub(crate) mod series; // Krüger n-series shared by rhumb lines and UTM
-mod spherical; // haversine, cross/along-track, intersection on the mean sphere
+mod spherical; // haversine, bearings, positions and track distances on the mean sphere
 mod track; // cross/along-track and intersection on the datum ellipsoid
 
 pub use bounds::{GeoBounds, GeoBoundsEdges};
@@ -100,6 +105,7 @@ pub use geodesic::{
 pub use rhumb::{rhumb_bearing, rhumb_destination, rhumb_distance};
 pub use spherical::{
     SphericalIntersection, along_track_distance_spherical, cross_track_distance_spherical,
-    haversine_distance, intersection_spherical,
+    destination_spherical, haversine_distance, initial_bearing_spherical, intermediate_spherical,
+    intersection_spherical, midpoint_spherical,
 };
 pub use track::{GeodesicIntersection, along_track_distance, cross_track_distance, intersection};
